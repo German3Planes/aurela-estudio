@@ -4,8 +4,12 @@ import { runWithConnectorBinding } from "../lib/connector-context";
 import type { ConnectorBinding } from "../lib/connector-contract.mjs";
 
 const worker = {
-  fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
-    if(new URL(request.url).pathname.startsWith("/api/")) return portal(request,env as Parameters<typeof portal>[1]).catch(()=>Response.json({error:"No pudimos completar la operación. Volvé a intentar."},{status:500}));
+  async fetch(request: Request, env: Cloudflare.Env, ctx: ExecutionContext<{ CONNECTORS?: ConnectorBinding }>) {
+    const url=new URL(request.url);
+    if(url.pathname.startsWith("/api/")) {
+      const response=await portal(request,env as Parameters<typeof portal>[1]).catch(()=>Response.json({error:"No pudimos completar la operación. Volvé a intentar."},{status:500}));
+      return withNoIndex(response);
+    }
     let binding = ctx.props?.CONNECTORS;
     // Local preview emulates the same request-scoped capability. This branch and
     // the auxiliary service binding are absent from production builds.
@@ -25,8 +29,17 @@ const worker = {
         },
       };
     }
-    return runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
+    const response=await runWithConnectorBinding(binding, () => handler.fetch(request, env, ctx));
+    const hasClientSession=(request.headers.get("cookie")||"").split(";").some(value=>value.trim().startsWith("aurela_session="));
+    if(url.pathname==="/admin"||url.pathname.startsWith("/admin/")||url.pathname.startsWith("/invitados/")||(url.pathname==="/"&&hasClientSession))return withNoIndex(response);
+    return response;
   },
 };
+
+function withNoIndex(response:Response){
+  const headers=new Headers(response.headers);
+  headers.set("X-Robots-Tag","noindex, nofollow, noarchive");
+  return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
+}
 
 export default worker;
